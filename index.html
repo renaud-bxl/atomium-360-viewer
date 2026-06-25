@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Atomium de Bruxelles — Vue 360°</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      background: #f0f0f0;
+      font-family: 'Segoe UI', Arial, sans-serif;
+      overflow: hidden;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* ── Conteneur principal ── */
+    #viewer-wrap {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #f5f5f5;
+      cursor: grab;
+      user-select: none;
+    }
+    #viewer-wrap.dragging { cursor: grabbing; }
+
+    /* ── Image principale ── */
+    #frame-img {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+      pointer-events: none;
+      display: block;
+      /* Supprime la bande grise du bas : crop à 72% de la hauteur */
+      object-position: center top;
+    }
+
+    /* ── Écran de chargement ── */
+    #loading-screen {
+      position: absolute;
+      inset: 0;
+      background: #f5f5f5;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      transition: opacity 0.5s;
+    }
+    #loading-screen h2 {
+      font-size: 22px;
+      color: #1a1a2e;
+      margin-bottom: 8px;
+      font-weight: 700;
+    }
+    #loading-screen p {
+      font-size: 13px;
+      color: #888;
+      margin-bottom: 24px;
+    }
+    .progress-bar-wrap {
+      width: 280px;
+      height: 6px;
+      background: #e0e0e0;
+      border-radius: 3px;
+      overflow: hidden;
+    }
+    #progress-bar {
+      height: 100%;
+      background: linear-gradient(90deg, #2563eb, #60a5fa);
+      border-radius: 3px;
+      width: 0%;
+      transition: width 0.1s;
+    }
+    #progress-text {
+      margin-top: 10px;
+      font-size: 12px;
+      color: #aaa;
+    }
+
+    /* ── UI overlay ── */
+    #ui-panel {
+      position: absolute;
+      top: 16px;
+      left: 16px;
+      background: rgba(255,255,255,0.92);
+      backdrop-filter: blur(10px);
+      border-radius: 12px;
+      padding: 14px 18px;
+      box-shadow: 0 2px 20px rgba(0,0,0,0.12);
+      min-width: 210px;
+      z-index: 10;
+    }
+    #ui-panel h1 {
+      font-size: 15px;
+      font-weight: 700;
+      color: #1a1a2e;
+      margin-bottom: 2px;
+    }
+    #ui-panel .sub {
+      font-size: 11px;
+      color: #888;
+      margin-bottom: 10px;
+    }
+    .info-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: #555;
+      padding: 3px 0;
+      border-bottom: 1px solid #f0f0f0;
+    }
+    .info-row:last-child { border: none; }
+    .info-row b { color: #1a1a2e; }
+
+    /* ── Boutons de contrôle ── */
+    #controls {
+      position: absolute;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 10px;
+      z-index: 10;
+    }
+    .ctrl-btn {
+      background: rgba(255,255,255,0.92);
+      backdrop-filter: blur(10px);
+      border: none;
+      border-radius: 24px;
+      padding: 9px 18px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #1a1a2e;
+      cursor: pointer;
+      box-shadow: 0 2px 12px rgba(0,0,0,0.12);
+      transition: all 0.18s;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .ctrl-btn:hover { background: #2563eb; color: #fff; }
+    .ctrl-btn.active { background: #2563eb; color: #fff; }
+
+    /* ── Indicateur de frame ── */
+    #frame-indicator {
+      position: absolute;
+      top: 16px;
+      right: 16px;
+      background: rgba(0,0,0,0.45);
+      color: #fff;
+      padding: 5px 12px;
+      border-radius: 20px;
+      font-size: 12px;
+      font-weight: 600;
+      z-index: 10;
+    }
+
+    /* ── Hint ── */
+    #hint {
+      position: absolute;
+      bottom: 72px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0,0,0,0.5);
+      color: #fff;
+      padding: 7px 20px;
+      border-radius: 20px;
+      font-size: 12px;
+      pointer-events: none;
+      z-index: 10;
+      transition: opacity 1.5s;
+      white-space: nowrap;
+    }
+
+    /* ── Barre de scrubbing ── */
+    #scrubber-wrap {
+      position: absolute;
+      bottom: 68px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(600px, 90vw);
+      z-index: 10;
+      opacity: 0;
+      transition: opacity 0.3s;
+    }
+    #viewer-wrap:hover #scrubber-wrap { opacity: 1; }
+    #scrubber {
+      width: 100%;
+      height: 4px;
+      -webkit-appearance: none;
+      background: rgba(255,255,255,0.4);
+      border-radius: 2px;
+      outline: none;
+      cursor: pointer;
+    }
+    #scrubber::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 14px; height: 14px;
+      background: #fff;
+      border-radius: 50%;
+      box-shadow: 0 0 4px rgba(0,0,0,0.3);
+    }
+  </style>
+</head>
+<body>
+
+<!-- Écran de chargement -->
+<div id="loading-screen">
+  <h2>🏛 Atomium · Bruxelles</h2>
+  <p>Chargement de la vue 360°…</p>
+  <div class="progress-bar-wrap">
+    <div id="progress-bar"></div>
+  </div>
+  <div id="progress-text">0 / 300 images</div>
+</div>
+
+<!-- Viewer principal -->
+<div id="viewer-wrap">
+  <img id="frame-img" src="" alt="Atomium 360°" draggable="false">
+
+  <!-- Info panel -->
+  <div id="ui-panel">
+    <h1>🏛 Atomium · Bruxelles</h1>
+    <div class="sub">Vue 360° interactive</div>
+    <div class="info-row"><b>Hauteur</b><span>102 m</span></div>
+    <div class="info-row"><b>Sphères</b><span>9 × Ø 18 m</span></div>
+    <div class="info-row"><b>Arête cube</b><span>29 m</span></div>
+    <div class="info-row"><b>Tubes</b><span>20 × Ø 3,30 m</span></div>
+    <div class="info-row"><b>Masse</b><span>2 400 t</span></div>
+    <div class="info-row"><b>Expo</b><span>Bruxelles 1958</span></div>
+  </div>
+
+  <!-- Frame indicator -->
+  <div id="frame-indicator">1 / 300</div>
+
+  <!-- Scrubber -->
+  <div id="scrubber-wrap">
+    <input type="range" id="scrubber" min="1" max="300" value="1">
+  </div>
+
+  <!-- Hint -->
+  <div id="hint">🖱 Glisser pour tourner · Molette pour avancer/reculer</div>
+
+  <!-- Boutons -->
+  <div id="controls">
+    <button class="ctrl-btn active" id="btn-autoplay" onclick="toggleAutoplay()">▶ Auto-rotation</button>
+    <button class="ctrl-btn" onclick="goToFrame(1)">⟳ Réinitialiser</button>
+    <button class="ctrl-btn" onclick="toggleSpeed()">⚡ Vitesse</button>
+  </div>
+</div>
+
+<script>
+// ── Configuration ──────────────────────────────────────────────────────────────
+const TOTAL_FRAMES = 300;
+const BASE_URL = 'frames/Atomium_360_1080_300-';
+const EXT = '.jpg';
+
+// ── État ───────────────────────────────────────────────────────────────────────
+let currentFrame = 1;
+let images = [];
+let loaded = 0;
+let isReady = false;
+let autoplay = true;
+let autoplayInterval = null;
+let autoplaySpeed = 40; // ms par frame
+let isDragging = false;
+let dragStartX = 0;
+let dragStartFrame = 1;
+const DRAG_SENSITIVITY = 2.5; // pixels par frame
+
+// ── Préchargement des images ───────────────────────────────────────────────────
+function preloadImages() {
+  const progressBar = document.getElementById('progress-bar');
+  const progressText = document.getElementById('progress-text');
+
+  // Précharger par lots de 30
+  const BATCH = 30;
+  let batchStart = 1;
+
+  function loadBatch() {
+    const end = Math.min(batchStart + BATCH - 1, TOTAL_FRAMES);
+    let batchLoaded = 0;
+    const batchSize = end - batchStart + 1;
+
+    for (let i = batchStart; i <= end; i++) {
+      const img = new Image();
+      img.onload = img.onerror = () => {
+        loaded++;
+        batchLoaded++;
+        const pct = (loaded / TOTAL_FRAMES) * 100;
+        progressBar.style.width = pct + '%';
+        progressText.textContent = `${loaded} / ${TOTAL_FRAMES} images`;
+
+        if (loaded === 1) {
+          // Afficher la première image dès qu'elle est prête
+          document.getElementById('frame-img').src = images[0].src;
+        }
+
+        if (batchLoaded === batchSize && batchStart + BATCH <= TOTAL_FRAMES) {
+          batchStart += BATCH;
+          loadBatch();
+        }
+
+        if (loaded >= TOTAL_FRAMES) {
+          onAllLoaded();
+        }
+      };
+      img.src = BASE_URL + i + EXT;
+      images[i - 1] = img;
+    }
+  }
+
+  // Charger les 10 premières en priorité pour démarrer vite
+  for (let i = 1; i <= 10; i++) {
+    const img = new Image();
+    img.onload = img.onerror = () => {
+      loaded++;
+      const pct = (loaded / TOTAL_FRAMES) * 100;
+      progressBar.style.width = pct + '%';
+      progressText.textContent = `${loaded} / ${TOTAL_FRAMES} images`;
+      if (loaded === 1) {
+        document.getElementById('frame-img').src = images[0].src;
+      }
+      if (loaded >= TOTAL_FRAMES) onAllLoaded();
+    };
+    img.src = BASE_URL + i + EXT;
+    images[i - 1] = img;
+  }
+
+  // Puis charger le reste
+  setTimeout(() => {
+    batchStart = 11;
+    loadBatch();
+  }, 200);
+}
+
+function onAllLoaded() {
+  isReady = true;
+  const screen = document.getElementById('loading-screen');
+  screen.style.opacity = '0';
+  setTimeout(() => { screen.style.display = 'none'; }, 500);
+  goToFrame(1);
+  startAutoplay();
+
+  // Masquer le hint après 4s
+  setTimeout(() => {
+    document.getElementById('hint').style.opacity = '0';
+  }, 4000);
+}
+
+// ── Navigation ────────────────────────────────────────────────────────────────
+function goToFrame(n) {
+  // Boucle circulaire
+  currentFrame = ((n - 1 + TOTAL_FRAMES) % TOTAL_FRAMES) + 1;
+  const img = images[currentFrame - 1];
+  if (img && img.complete) {
+    document.getElementById('frame-img').src = img.src;
+  }
+  document.getElementById('frame-indicator').textContent = currentFrame + ' / ' + TOTAL_FRAMES;
+  document.getElementById('scrubber').value = currentFrame;
+}
+
+function nextFrame() { goToFrame(currentFrame + 1); }
+function prevFrame() { goToFrame(currentFrame - 1); }
+
+// ── Auto-rotation ─────────────────────────────────────────────────────────────
+function startAutoplay() {
+  if (autoplayInterval) clearInterval(autoplayInterval);
+  autoplayInterval = setInterval(nextFrame, autoplaySpeed);
+}
+
+function stopAutoplay() {
+  if (autoplayInterval) { clearInterval(autoplayInterval); autoplayInterval = null; }
+}
+
+function toggleAutoplay() {
+  autoplay = !autoplay;
+  const btn = document.getElementById('btn-autoplay');
+  if (autoplay) {
+    startAutoplay();
+    btn.classList.add('active');
+    btn.textContent = '▶ Auto-rotation';
+  } else {
+    stopAutoplay();
+    btn.classList.remove('active');
+    btn.textContent = '⏸ Pause';
+  }
+}
+
+let speedIdx = 0;
+const speeds = [40, 20, 80];
+const speedLabels = ['⚡ Vitesse ×1', '⚡ Vitesse ×2', '⚡ Vitesse ×½'];
+function toggleSpeed() {
+  speedIdx = (speedIdx + 1) % speeds.length;
+  autoplaySpeed = speeds[speedIdx];
+  document.querySelector('.ctrl-btn:last-child').textContent = speedLabels[speedIdx];
+  if (autoplay) startAutoplay();
+}
+
+// ── Contrôle souris ───────────────────────────────────────────────────────────
+const wrap = document.getElementById('viewer-wrap');
+
+wrap.addEventListener('mousedown', (e) => {
+  if (!isReady) return;
+  isDragging = true;
+  dragStartX = e.clientX;
+  dragStartFrame = currentFrame;
+  wrap.classList.add('dragging');
+  stopAutoplay();
+  e.preventDefault();
+});
+
+document.addEventListener('mousemove', (e) => {
+  if (!isDragging) return;
+  const delta = e.clientX - dragStartX;
+  const frameDelta = Math.round(delta / DRAG_SENSITIVITY);
+  goToFrame(dragStartFrame + frameDelta);
+});
+
+document.addEventListener('mouseup', () => {
+  if (isDragging) {
+    isDragging = false;
+    wrap.classList.remove('dragging');
+    if (autoplay) startAutoplay();
+  }
+});
+
+// ── Molette ───────────────────────────────────────────────────────────────────
+wrap.addEventListener('wheel', (e) => {
+  if (!isReady) return;
+  e.preventDefault();
+  stopAutoplay();
+  const dir = e.deltaY > 0 ? 1 : -1;
+  goToFrame(currentFrame + dir * 2);
+  clearTimeout(wrap._wheelTimer);
+  wrap._wheelTimer = setTimeout(() => {
+    if (autoplay) startAutoplay();
+  }, 1500);
+}, { passive: false });
+
+// ── Tactile ───────────────────────────────────────────────────────────────────
+let touchStartX = 0;
+let touchStartFrame = 1;
+
+wrap.addEventListener('touchstart', (e) => {
+  if (!isReady) return;
+  touchStartX = e.touches[0].clientX;
+  touchStartFrame = currentFrame;
+  stopAutoplay();
+}, { passive: true });
+
+wrap.addEventListener('touchmove', (e) => {
+  const delta = e.touches[0].clientX - touchStartX;
+  const frameDelta = Math.round(delta / DRAG_SENSITIVITY);
+  goToFrame(touchStartFrame + frameDelta);
+  e.preventDefault();
+}, { passive: false });
+
+wrap.addEventListener('touchend', () => {
+  if (autoplay) startAutoplay();
+});
+
+// ── Scrubber ──────────────────────────────────────────────────────────────────
+document.getElementById('scrubber').addEventListener('input', (e) => {
+  stopAutoplay();
+  goToFrame(parseInt(e.target.value));
+});
+document.getElementById('scrubber').addEventListener('change', () => {
+  if (autoplay) startAutoplay();
+});
+
+// ── Clavier ───────────────────────────────────────────────────────────────────
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowRight') { stopAutoplay(); goToFrame(currentFrame + 1); }
+  if (e.key === 'ArrowLeft')  { stopAutoplay(); goToFrame(currentFrame - 1); }
+  if (e.key === ' ') toggleAutoplay();
+});
+
+// ── Démarrage ─────────────────────────────────────────────────────────────────
+preloadImages();
+</script>
+</body>
+</html>
